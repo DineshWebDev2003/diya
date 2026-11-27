@@ -721,7 +721,9 @@ class AdminController extends Controller
             $settings['razorpay_key_secret'] = '••••••••';
         }
 
-        $settings['razorpay_source'] = !empty(env('RAZORPAY_KEY_ID')) ? 'env' : 'database';
+        $settings['razorpay_source'] = !empty($settings['razorpay_key_id'])
+            ? 'database'
+            : (!empty(env('RAZORPAY_KEY_ID')) ? 'env' : 'none');
 
         return response()->json($settings);
     }

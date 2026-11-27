@@ -9,27 +9,28 @@ class RazorpayConfigService
 {
     public function keyId(): ?string
     {
-        $env = env('RAZORPAY_KEY_ID');
-        if (!empty($env)) {
-            return $env;
+        $db = SiteSetting::where('key', 'razorpay_key_id')->value('value');
+        if (!empty($db)) {
+            return $db;
         }
 
-        return SiteSetting::where('key', 'razorpay_key_id')->value('value') ?: null;
+        return env('RAZORPAY_KEY_ID') ?: null;
     }
 
     public function keySecret(): ?string
     {
-        $env = env('RAZORPAY_KEY_SECRET');
-        if (!empty($env)) {
-            return $env;
+        $db = SiteSetting::where('key', 'razorpay_key_secret')->value('value');
+        if (!empty($db)) {
+            return $db;
         }
 
-        return SiteSetting::where('key', 'razorpay_key_secret')->value('value') ?: null;
+        return env('RAZORPAY_KEY_SECRET') ?: null;
     }
 
     public function source(): string
     {
-        return !empty(env('RAZORPAY_KEY_ID')) ? 'env' : 'database';
+        $db = SiteSetting::where('key', 'razorpay_key_id')->value('value');
+        return !empty($db) ? 'database' : (!empty(env('RAZORPAY_KEY_ID')) ? 'env' : 'none');
     }
 
     public function isConfigured(): bool
