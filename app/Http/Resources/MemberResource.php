@@ -79,7 +79,7 @@ class MemberResource extends JsonResource
             'smoking_status' => $profile?->smoking_status ?? 'no',
             'drinking_status' => $profile?->drinking_status ?? 'no',
             'disability' => $profile?->disability ?? 'no',
-            'premium' => (bool) $profile?->premium,
+            'premium' => $this->isPremium(),
             'featured' => (bool) $profile?->featured,
             'recommendationReason' => $this->recommendation_reason ?? null,
             'planId' => $this->activeSubscription?->plan_id,

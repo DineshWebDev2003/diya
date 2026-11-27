@@ -20,6 +20,7 @@ class MessageController extends Controller
                 $unread = $c->user_a_id === $userId ? $c->unread_count_a : $c->unread_count_b;
                 return [
                     'id' => $c->id,
+                    'memberUserId' => $other->id,
                     'memberId' => $other->profile?->display_id,
                     'memberName' => $other->name,
                     'memberPhoto' => $other->profile?->photo,

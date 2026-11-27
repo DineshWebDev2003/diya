@@ -18,6 +18,7 @@ class StaffPerformanceService
             ->first();
 
         $conversions = Lead::where('assigned_to', $staff->id)->where('status', 'Converted')->count();
+        $rejected = Lead::where('assigned_to', $staff->id)->where('status', 'Rejected')->count();
 
         return [
             'id' => 'S' . (100 + $staff->id),
@@ -27,6 +28,7 @@ class StaffPerformanceService
             'role' => $staff->getRoleNames()->first() ?? 'staff',
             'leads' => $staff->assigned_leads_count ?? Lead::where('assigned_to', $staff->id)->count(),
             'conversions' => $conversions,
+            'rejected' => $rejected,
             'status' => $todayAttendance && $todayAttendance->login_at && !$todayAttendance->logout_at
                 ? 'Active'
                 : ($todayAttendance && $todayAttendance->login_at ? 'Offline' : 'Inactive'),

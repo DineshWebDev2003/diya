@@ -33,6 +33,7 @@ Route::get('/faqs', [PublicController::class, 'faqs']);
 Route::get('/pages/{slug}', [PublicController::class, 'showPage']);
 Route::get('/settings', [PublicController::class, 'getSettings']);
 Route::post('/contact', [PublicController::class, 'contact']);
+Route::post('/track-visit', [PublicController::class, 'trackVisit']);
 Route::get('/payment-gateways', [PublicController::class, 'paymentGateways']);
 
 Route::get('/reference/religions', [ReferenceDataController::class, 'religions']);
@@ -206,6 +207,8 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/leads/bulk-delete', [AdminController::class, 'bulkDeleteLeads']);
             Route::post('/leads/import', [AdminController::class, 'importLeads']);
             Route::get('/leads/export', [AdminController::class, 'exportLeads']);
+            Route::get('/leads/{id}/notes', [AdminController::class, 'leadNotes']);
+            Route::post('/leads/{id}/notes', [AdminController::class, 'addLeadNote']);
         });
 
         // ─── Reference Data — manager.permission:reference_data ───
@@ -252,6 +255,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // ─── Reports — manager.permission:reports ───
         Route::middleware('manager.permission:reports')->group(function () {
             Route::get('/reports', [AdminController::class, 'reports']);
+            Route::get('/traffic', [AdminController::class, 'traffic']);
         });
 
         // ─── Bulk Upload — manager.permission:users_bulk ───

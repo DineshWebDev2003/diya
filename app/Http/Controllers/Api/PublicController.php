@@ -59,4 +59,30 @@ class PublicController extends Controller
         ContactMessage::create($data);
         return response()->json(['message' => 'Message sent successfully'], 201);
     }
+
+    public function trackVisit(Request $request)
+    {
+        $path = substr((string) $request->input('path', '/'), 0, 200);
+        $sessionId = substr((string) ($request->input('session_id') ?: $request->ip()), 0, 80);
+        $referrer = substr((string) $request->input('referrer', ''), 0, 250);
+
+        $logs = \Illuminate\Support\Facades\Cache::get('site_traffic_logs', []);
+        if (!is_array($logs)) {
+            $logs = [];
+        }
+
+        array_unshift($logs, [
+            'session_id' => $sessionId,
+            'path' => $path,
+            'referrer' => $referrer ?: 'Direct',
+            'ip' => $request->ip(),
+            'user_agent' => substr((string) $request->userAgent(), 0, 120),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+
+        $logs = array_slice($logs, 0, 400);
+        \Illuminate\Support\Facades\Cache::put('site_traffic_logs', $logs, now()->addDays(7));
+
+        return response()->json(['ok' => true]);
+    }
 }

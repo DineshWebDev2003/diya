@@ -107,13 +107,24 @@ class PaymentController extends Controller
                 default => $num * 30,
             };
 
-            $subscription = Subscription::create([
-                'user_id' => $user->id,
-                'plan_id' => $plan->id,
-                'status' => 'active',
-                'starts_at' => now(),
-                'ends_at' => now()->addDays($periodDays),
-            ]);
+            // Expire active subscriptions with a different plan
+            $user->subscriptions()->where('status', 'active')->where('plan_id', '!=', $plan->id)->update(['status' => 'expired']);
+
+            // Check if subscription for this plan already exists
+            $existingSub = $user->subscriptions()->where('status', 'active')->where('plan_id', $plan->id)->first();
+            
+            if (!$existingSub) {
+                $subscription = Subscription::create([
+                    'user_id' => $user->id,
+                    'plan_id' => $plan->id,
+                    'status' => 'active',
+                    'starts_at' => now(),
+                    'ends_at' => now()->addDays($periodDays),
+                ]);
+            } else {
+                $subscription = $existingSub;
+                $subscription->update(['ends_at' => now()->addDays($periodDays), 'status' => 'active']);
+            }
 
             $user->contact_quota += $plan->contact_quota ?? 0;
             $user->message_quota += $plan->message_quota ?? 0;

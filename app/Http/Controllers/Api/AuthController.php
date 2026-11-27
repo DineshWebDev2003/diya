@@ -35,38 +35,49 @@ class AuthController extends Controller
             'disability' => 'nullable|in:yes,no',
         ]);
 
-        $user = User::create([
-            'name' => $data['name'],
-            'email' => $data['email'],
-            'password' => $data['password'],
-            'phone' => $data['phone'] ?? null,
-            'gender' => $data['gender'] ?? null,
-            'dob' => $data['dob'] ?? null,
-            'role' => 'member',
-            'credits' => 0,
-            'contact_quota' => 0,
-            'message_quota' => 0,
-        ]);
+        $user = \Illuminate\Support\Facades\DB::transaction(function () use ($data) {
+            $user = User::create([
+                'name' => $data['name'],
+                'email' => $data['email'],
+                'password' => $data['password'],
+                'phone' => $data['phone'] ?? null,
+                'gender' => $data['gender'] ?? null,
+                'dob' => $data['dob'] ?? null,
+                'role' => 'member',
+                'credits' => 0,
+                'contact_quota' => 0,
+                'message_quota' => 0,
+            ]);
 
-        $age = $data['dob'] ? \Carbon\Carbon::parse($data['dob'])->age : null;
+            $age = !empty($data['dob']) ? \Carbon\Carbon::parse($data['dob'])->age : null;
 
-        // Create basic profile
-        $user->profile()->create([
-            'display_id' => 'UK00' . (10000 + $user->id),
-            'religion' => $data['religion'] ?? null,
-            'community' => $data['community'] ?? null,
-            'mother_tongue' => $data['mother_tongue'] ?? null,
-            'city' => $data['city'] ?? null,
-            'state' => $data['state'] ?? null,
-            'country' => 'India',
-            'age' => $age,
-            'smoking_status' => $data['smoking_status'] ?? 'no',
-            'drinking_status' => $data['drinking_status'] ?? 'no',
-            'disability' => $data['disability'] ?? 'no',
-        ]);
+            $seq = 10000 + $user->id;
+            $displayId = 'UK00' . $seq;
+            while (\App\Models\MemberProfile::where('display_id', $displayId)->exists()) {
+                $seq++;
+                $displayId = 'UK00' . $seq;
+            }
 
-        // Auto verify email since OTP is removed
-        $user->update(['email_verified_at' => now()]);
+            // Create basic profile
+            $user->profile()->create([
+                'display_id' => $displayId,
+                'religion' => $data['religion'] ?? null,
+                'community' => $data['community'] ?? null,
+                'mother_tongue' => $data['mother_tongue'] ?? null,
+                'city' => $data['city'] ?? null,
+                'state' => $data['state'] ?? null,
+                'country' => 'India',
+                'age' => $age,
+                'smoking_status' => $data['smoking_status'] ?? 'no',
+                'drinking_status' => $data['drinking_status'] ?? 'no',
+                'disability' => $data['disability'] ?? 'no',
+            ]);
+
+            // Auto verify email since OTP is removed
+            $user->update(['email_verified_at' => now()]);
+
+            return $user;
+        });
 
         $token = $user->createToken('auth-token')->plainTextToken;
 

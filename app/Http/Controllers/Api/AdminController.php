@@ -188,7 +188,7 @@ class AdminController extends Controller
 
     public function updateUser(Request $request, $id)
     {
-        $user = User::where('role', 'member')->findOrFail($id);
+        $user = User::findOrFail($id);
         $profile = $user->profile;
 
         $data = $request->validate([
@@ -196,6 +196,8 @@ class AdminController extends Controller
             'email' => 'sometimes|nullable|string|max:255',
             'phone' => 'sometimes|nullable|string|max:20',
             'gender' => 'sometimes|required|in:male,female,other',
+            'role' => 'sometimes|nullable|string|max:50',
+            'password' => 'sometimes|nullable|string|min:8',
             'dob' => 'sometimes|nullable|date',
             'bio' => 'sometimes|nullable|string|max:1000',
             'smoking_status' => 'sometimes|nullable|in:yes,no',
@@ -238,6 +240,20 @@ class AdminController extends Controller
         ]);
 
         $userData = collect($data)->only(['name', 'email', 'phone', 'gender', 'dob'])->toArray();
+        if (!empty($data['password'])) {
+            $userData['password'] = Hash::make($data['password']);
+        }
+        if (!empty($data['role'])) {
+            $requestedRole = $data['role'];
+            if (in_array($requestedRole, ['member', 'staff', 'manager', 'admin'], true)) {
+                $userData['role'] = $requestedRole;
+            } else {
+                $userData['role'] = 'staff';
+            }
+            if (\Spatie\Permission\Models\Role::where('name', $requestedRole)->where('guard_name', 'web')->exists()) {
+                $user->syncRoles([$requestedRole]);
+            }
+        }
         if (count($userData) > 0) {
             $user->update($userData);
         }
@@ -462,24 +478,40 @@ class AdminController extends Controller
             'phone' => 'required|string|max:20',
             'gender' => 'required|in:male,female,other',
             'password' => 'required|string|min:8',
+            'role' => 'nullable|string|max:50',
             'dob' => 'nullable|date',
             'religion_id' => 'nullable|integer|exists:religions,id',
-            'religion' => 'required_without:religion_id|string|max:100',
+            'religion' => 'nullable|string|max:100',
             'caste_id' => 'nullable|integer|exists:castes,id',
-            'community' => 'required_without:caste_id|string|max:100',
+            'community' => 'nullable|string|max:100',
             'state_id' => 'nullable|integer|exists:states,id',
-            'state' => 'required_without:state_id|string|max:100',
+            'state' => 'nullable|string|max:100',
             'city_id' => 'nullable|integer|exists:cities,id',
-            'city' => 'required_without:city_id|string|max:100',
+            'city' => 'nullable|string|max:100',
             'mother_tongue' => 'nullable|string|max:50',
             'profile_for' => 'nullable|string|max:50',
         ]);
 
+        $data['religion'] = $data['religion'] ?? 'Other';
+        $data['community'] = $data['community'] ?? 'General';
+        $data['state'] = $data['state'] ?? 'Tamil Nadu';
+        $data['city'] = $data['city'] ?? 'Chennai';
+
+        $requestedRole = $data['role'] ?? 'member';
         $user = $this->memberUserService->create($data);
+
+        if ($requestedRole && $requestedRole !== 'member') {
+            $user->update([
+                'role' => in_array($requestedRole, ['staff', 'manager', 'admin'], true) ? $requestedRole : 'staff',
+            ]);
+            if (\Spatie\Permission\Models\Role::where('name', $requestedRole)->where('guard_name', 'web')->exists()) {
+                $user->syncRoles([$requestedRole]);
+            }
+        }
 
         return response()->json([
             'message' => 'User created successfully',
-            'user' => new MemberResource($user),
+            'user' => new MemberResource($user->fresh()),
         ], 201);
     }
 
@@ -775,7 +807,7 @@ class AdminController extends Controller
     }
 
     public function leads(Request $request) {
-        $query = Lead::with(['assignedStaff', 'creator'])->select('leads.*');
+        $query = Lead::with(['assignedStaff', 'creator', 'notes'])->select('leads.*');
         if ($request->filled('status') && $request->status !== 'All') {
             $query->where('status', $request->status);
         }
@@ -805,13 +837,14 @@ class AdminController extends Controller
             'phone' => 'required|string|max:20',
             'email' => 'nullable|string|max:255',
             'source' => 'nullable|string|max:100',
-            'status' => 'nullable|in:New,Contacted,Qualified,Converted',
+            'status' => 'nullable|in:New,Contacted,Qualified,Converted,Rejected',
             'assigned_to' => 'nullable|exists:users,id,role,staff',
         ]);
         
         $data['display_id'] = 'L' . strtoupper(uniqid());
         $data['created_by'] = $request->user()->id;
         if (!isset($data['status'])) $data['status'] = 'New';
+        if (!isset($data['source'])) $data['source'] = 'Admin';
         
         $lead = Lead::create($data);
         return response()->json(['message' => 'Lead created successfully', 'lead' => $lead->load('assignedStaff', 'creator')]);
@@ -824,11 +857,31 @@ class AdminController extends Controller
             'phone' => 'sometimes|nullable|string|max:20',
             'email' => 'sometimes|nullable|string|max:255',
             'source' => 'sometimes|nullable|string|max:100',
-            'status' => 'sometimes|in:New,Contacted,Qualified,Converted',
+            'status' => 'sometimes|in:New,Contacted,Qualified,Converted,Rejected',
             'assigned_to' => 'sometimes|nullable|exists:users,id,role,staff',
         ]);
         $lead->update($data);
-        return response()->json(['message' => 'Lead updated', 'lead' => $lead->load('assignedStaff')]);
+        return response()->json(['message' => 'Lead updated', 'lead' => $lead->load('assignedStaff', 'notes')]);
+    }
+
+    public function leadNotes($id)
+    {
+        $lead = Lead::findOrFail($id);
+        return response()->json($lead->notes()->with('user:id,name')->get());
+    }
+
+    public function addLeadNote(Request $request, $id)
+    {
+        $lead = Lead::findOrFail($id);
+        $data = $request->validate([
+            'note' => 'required|string|max:2000',
+        ]);
+        $note = \App\Models\LeadNote::create([
+            'lead_id' => $lead->id,
+            'user_id' => $request->user()->id,
+            'note' => $data['note'],
+        ]);
+        return response()->json(['message' => 'Note added', 'note' => $note], 201);
     }
 
     public function bulkAssign(Request $request) {
@@ -948,6 +1001,54 @@ class AdminController extends Controller
         return response()->json(
             $this->staffPerformance->performanceReport($staff, $from, $to)
         );
+    }
+
+    public function traffic()
+    {
+        $logs = \Illuminate\Support\Facades\Cache::get('site_traffic_logs', []);
+        if (!is_array($logs)) {
+            $logs = [];
+        }
+
+        $now = now();
+        $todayStr = $now->toDateString();
+        $activeSessions = [];
+        $todaySessions = [];
+        $todayHits = 0;
+        $pageCounts = [];
+
+        foreach ($logs as $entry) {
+            $ts = !empty($entry['timestamp']) ? \Carbon\Carbon::parse($entry['timestamp']) : null;
+            $sid = $entry['session_id'] ?? ($entry['ip'] ?? 'anon');
+            $path = $entry['path'] ?? '/';
+            $pageCounts[$path] = ($pageCounts[$path] ?? 0) + 1;
+
+            if ($ts && $ts->greaterThanOrEqualTo($now->copy()->subMinutes(5))) {
+                $activeSessions[$sid] = true;
+            }
+            if ($ts && $ts->toDateString() === $todayStr) {
+                $todayHits++;
+                $todaySessions[$sid] = true;
+            }
+        }
+
+        arsort($pageCounts);
+        $topPages = [];
+        foreach (array_slice($pageCounts, 0, 8, true) as $path => $hits) {
+            $topPages[] = ['path' => $path, 'hits' => $hits];
+        }
+
+        $enquiries = \App\Models\ContactMessage::latest()->take(50)->get();
+
+        return response()->json([
+            'active_now' => count($activeSessions),
+            'today_visits' => $todayHits,
+            'unique_visitors_today' => count($todaySessions),
+            'total_tracked' => count($logs),
+            'top_pages' => $topPages,
+            'recent_visitors' => array_slice($logs, 0, 30),
+            'enquiries' => $enquiries,
+        ]);
     }
 
     public function reports()
@@ -1075,14 +1176,22 @@ class AdminController extends Controller
             'email' => 'sometimes|required|email|unique:users,email,' . $staff->id,
             'phone' => 'sometimes|nullable|string|max:20',
             'password' => 'sometimes|nullable|string|min:8',
+            'role' => 'sometimes|string|exists:roles,name',
         ]);
 
-        $updateData = collect($data)->except('password')->toArray();
+        if (!empty($data['role']) && in_array($data['role'], ['super-admin', 'admin'], true)) {
+            return response()->json(['message' => 'Cannot assign admin roles'], 403);
+        }
+
+        $updateData = collect($data)->except(['password', 'role'])->toArray();
         if (!empty($data['password'])) {
             $updateData['password'] = Hash::make($data['password']);
         }
 
         $staff->update($updateData);
+        if (!empty($data['role'])) {
+            $staff->syncRoles([$data['role']]);
+        }
 
         return response()->json([
             'message' => 'Staff member updated successfully',

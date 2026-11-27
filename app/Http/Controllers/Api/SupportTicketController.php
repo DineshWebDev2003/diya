@@ -25,20 +25,35 @@ class SupportTicketController extends Controller
     public function store(Request $request)
     {
         $data = $request->validate([
-            'category' => 'required|string|max:100',
+            'category' => 'nullable|string|max:100',
+            'priority' => 'nullable|string|in:Low,Medium,High,Urgent',
+            'profile_id' => 'nullable|string|max:60',
             'subject' => 'required|string|max:255',
             'message' => 'required|string',
+            'screenshot' => 'nullable|image|max:5120',
         ]);
 
-        SupportTicket::create([
+        $category = $data['category'] ?? 'General';
+        $priority = $data['priority'] ?? 'Medium';
+        $profileId = $data['profile_id'] ?: ($request->user()->profile?->display_id ?? ('#' . $request->user()->id));
+
+        $fullMessage = "[Priority: {$priority}] [Profile ID: {$profileId}]\n" . $data['message'];
+
+        if ($request->hasFile('screenshot')) {
+            $path = $request->file('screenshot')->store('tickets', 'public');
+            $url = asset('storage/' . $path);
+            $fullMessage .= "\n\nScreenshot: {$url}";
+        }
+
+        $ticket = SupportTicket::create([
             'user_id' => $request->user()->id,
-            'category' => $data['category'],
+            'category' => $category,
             'subject' => $data['subject'],
-            'message' => $data['message'],
+            'message' => $fullMessage,
             'status' => 'open',
         ]);
 
-        return response()->json(['message' => 'Ticket created successfully'], 201);
+        return response()->json(['message' => 'Ticket created successfully', 'ticket' => $ticket], 201);
     }
 
     // Admin/Staff - list all tickets
