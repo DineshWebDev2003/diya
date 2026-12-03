@@ -32,8 +32,8 @@ class PageSeeder extends Seeder
 
         $refundPage = [
             'slug' => 'refund-policy',
-            'title' => 'Refund & Cancellation Policy',
-            'body' => '<h2>No Refund Policy</h2><p>All payments made to Ungalkalyanam for membership plans, contact unlocks, and any other services are <strong>non-refundable</strong>.</p><h2>Cancellation</h2><p>Once a payment is successfully processed, the service is activated immediately. Therefore, cancellations and refund requests cannot be accommodated after the transaction is completed.</p><h2>Chargebacks</h2><p>Initiating a chargeback or payment dispute with your bank or payment provider (including Razorpay) will result in an immediate suspension of your account and all associated services. Your account may be permanently disabled.</p><h2>Contact Us</h2><ul class="list-disc pl-6 mb-6"><li><strong>Email:</strong> ungalkalyanam.in@gmail.com</li><li><strong>Contact:</strong> 9597558432</li></ul>'
+            'title' => 'No Refund & Cancellation Policy',
+            'body' => '<h2>No Refund Policy</h2><p>All membership plans, profile credits, contact views, and upgrades on Diya Matrimony are <strong>strictly non-refundable</strong> once activated.</p><h2>Cancellation</h2><p>Once a plan is activated, cancellations and refund requests cannot be accommodated.</p><h2>Contact Us</h2><ul class="list-disc pl-6 mb-6"><li><strong>Email:</strong> support@diyamatrimony.in</li></ul>'
         ];
         if (!\App\Models\Page::where('slug', $refundPage['slug'])->exists()) {
             \App\Models\Page::create($refundPage);

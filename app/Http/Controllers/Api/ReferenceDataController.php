@@ -23,7 +23,8 @@ class ReferenceDataController extends Controller
 
     public function castes(Request $request)
     {
-        $cacheKey = 'ref:castes:' . ($request->religion_id ?? 'all') . ':' . md5($request->religion ?? '');
+        $ver = Cache::get('ref:castes:v', 1);
+        $cacheKey = "ref:castes:v{$ver}:" . ($request->religion_id ?? 'all') . ':' . md5($request->religion ?? '');
         $data = Cache::remember($cacheKey, 86400, function () use ($request) {
             $query = Caste::where('is_active', true)->orderBy('name');
 
@@ -51,7 +52,8 @@ class ReferenceDataController extends Controller
 
     public function cities(Request $request)
     {
-        $cacheKey = 'ref:cities:' . ($request->state_id ?? 'all') . ':' . md5($request->state ?? '');
+        $ver = Cache::get('ref:cities:v', 1);
+        $cacheKey = "ref:cities:v{$ver}:" . ($request->state_id ?? 'all') . ':' . md5($request->state ?? '');
         $data = Cache::remember($cacheKey, 86400, function () use ($request) {
             $query = City::where('is_active', true)->orderBy('name');
 

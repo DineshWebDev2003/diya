@@ -118,6 +118,18 @@ class User extends Authenticatable
 
     public function isPremium(): bool
     {
-        return (bool) ($this->profile?->premium || $this->activeSubscription?->status === 'active');
+        $sub = $this->activeSubscription;
+        if ($sub) {
+            if ($sub->ends_at !== null && $sub->ends_at->isPast()) {
+                $sub->update(['status' => 'expired']);
+                if ($this->profile && $this->profile->premium) {
+                    $this->profile->update(['premium' => false]);
+                }
+                return false;
+            }
+            return true;
+        }
+
+        return (bool) $this->profile?->premium;
     }
 }

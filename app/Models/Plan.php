@@ -11,4 +11,27 @@ class Plan extends Model
     {
         return $this->hasMany(Subscription::class);
     }
+
+    public function computeEndsAt(?\Carbon\Carbon $from = null): ?\Carbon\Carbon
+    {
+        $start = $from ? $from->copy() : now();
+        $period = trim((string) ($this->period ?? ''));
+        $lower = strtolower($period);
+
+        if ($period === '' || $period === '-1' || str_contains($lower, 'unlimited') || str_contains($lower, 'until')) {
+            return null;
+        }
+
+        if (preg_match('/(\d+)\s*day/i', $period, $m)) {
+            return $start->addDays(max(1, (int) $m[1]));
+        }
+        if (preg_match('/(\d+)\s*month/i', $period, $m)) {
+            return $start->addMonths(max(1, (int) $m[1]));
+        }
+        if (preg_match('/(\d+)\s*year/i', $period, $m)) {
+            return $start->addYears(max(1, (int) $m[1]));
+        }
+
+        return $start->addDays(30);
+    }
 }

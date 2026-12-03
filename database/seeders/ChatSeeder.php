@@ -13,7 +13,7 @@ class ChatSeeder extends Seeder
     public function run(): void
     {
         // Find users for mock chats
-        $me = User::whereHas('profile', fn($p) => $p->where('display_id', 'UK0010009'))->first();
+        $me = User::whereHas('profile', fn($p) => $p->where('display_id', 'DM0010009'))->first();
         if (!$me) {
             $me = User::where('role', 'member')->first();
         }
@@ -21,7 +21,7 @@ class ChatSeeder extends Seeder
         if (!$me) return;
 
         $chatPartners = [
-            'UK0010008' => [
+            'DM0010008' => [
                 'last_message' => 'That sounds wonderful! Looking forward to it.',
                 'unread' => 2,
                 'messages' => [
@@ -32,7 +32,7 @@ class ChatSeeder extends Seeder
                     ['from_partner' => true, 'text' => 'That sounds wonderful! Looking forward to it.', 'time' => '10:36:00'],
                 ]
             ],
-            'UK0010010' => [
+            'DM0010010' => [
                 'last_message' => 'Thank you for sharing. We have so much in common!',
                 'unread' => 0,
                 'messages' => [
@@ -41,14 +41,14 @@ class ChatSeeder extends Seeder
                     ['from_partner' => true, 'text' => 'Yes, been here for 5 years now. Thank you for sharing. We have so much in common!', 'time' => '09:25:00'],
                 ]
             ],
-            'UK0010012' => [
+            'DM0010012' => [
                 'last_message' => 'Would love to know more about your family.',
                 'unread' => 1,
                 'messages' => [
                     ['from_partner' => true, 'text' => 'Hi there, I read your profile. Would love to know more about your family.', 'time' => '08:00:00'],
                 ]
             ],
-            'UK0010014' => [
+            'DM0010014' => [
                 'last_message' => 'Sure, let\'s plan a call this weekend.',
                 'unread' => 0,
                 'messages' => [

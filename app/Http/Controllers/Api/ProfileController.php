@@ -165,12 +165,24 @@ class ProfileController extends Controller
             return response()->json(['message' => 'Profile not found'], 404);
         }
 
+        $limit = $this->galleryLimit($user);
+        $currentCount = $profile->gallery()->count();
+
+        if ($currentCount >= $limit) {
+            return response()->json([
+                'message' => "Your gallery limit is $limit image(s). Upgrade your plan for more.",
+                'current' => $currentCount,
+                'limit' => $limit,
+                'allowed' => 0,
+            ], 422);
+        }
+
         if ($request->hasFile('image')) {
             $file = $request->file('image');
             $path = $this->storeOptimizedImage($file, 'gallery');
             $imageUrl = asset('storage/' . $path);
 
-            $sortOrder = $profile->gallery()->count();
+            $sortOrder = $currentCount;
 
             \App\Models\ProfileGallery::create([
                 'member_profile_id' => $profile->id,
@@ -199,14 +211,13 @@ class ProfileController extends Controller
         }
 
         $currentCount = $profile->gallery()->count();
-        $isPremium = $user->isPremium();
-        $maxTotal = $isPremium ? 12 : 3;
+        $maxTotal = $this->galleryLimit($user);
 
         $files = $request->file('images');
         $newCount = count($files);
 
         if (($currentCount + $newCount) > $maxTotal) {
-            $allowed = $maxTotal - $currentCount;
+            $allowed = max(0, $maxTotal - $currentCount);
             return response()->json([
                 'message' => "You can only add $allowed more image(s). Your limit is $maxTotal.",
                 'current' => $currentCount,
@@ -285,12 +296,19 @@ class ProfileController extends Controller
         ]);
     }
 
+    private function galleryLimit($user): int
+    {
+        // Free plan: 1 profile photo + 2 gallery photos (3 total).
+        // Premium: up to 6 photos in total, so 5 gallery photos.
+        return $user->isPremium() ? 5 : 2;
+    }
+
     private function storeOptimizedImage($file, string $folder): string
     {
         $maxWidth = 1000;
-        $jpegQuality = 75;
+        $webpQuality = 82;
 
-        if (function_exists('imagecreatefromstring')) {
+        if (function_exists('imagecreatefromstring') && function_exists('imagewebp')) {
             $contents = file_get_contents($file->getRealPath());
             $src = @imagecreatefromstring($contents);
 
@@ -307,17 +325,24 @@ class ProfileController extends Controller
                 }
 
                 $dst = imagecreatetruecolor($newWidth, $newHeight);
+
+                // Preserve transparency when converting PNG/WebP sources.
+                imagealphablending($dst, false);
+                imagesavealpha($dst, true);
+                $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+                imagefilledrectangle($dst, 0, 0, $newWidth, $newHeight, $transparent);
+                imagealphablending($dst, true);
+
                 imagecopyresampled($dst, $src, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
 
-                // Only re-encode if smaller than original or already over maxWidth
-                $filename = uniqid('img_') . '.jpg';
+                $filename = uniqid('img_') . '.webp';
                 $fullPath = storage_path('app/public/' . $folder . '/' . $filename);
 
                 if (!is_dir(dirname($fullPath))) {
                     mkdir(dirname($fullPath), 0755, true);
                 }
 
-                imagejpeg($dst, $fullPath, $jpegQuality);
+                imagewebp($dst, $fullPath, $webpQuality);
                 imagedestroy($dst);
                 imagedestroy($src);
 

@@ -64,7 +64,7 @@ class PaymentController extends Controller
                 'gateway' => $gateway,
                 'merchant_name' => $gateway === 'gpay'
                     ? $this->gpay->merchantName() ?: 'Google Pay'
-                    : 'Ungalkalyanam',
+                    : 'Diya Matrimony',
             ]);
         } catch (Exception $e) {
             return response()->json(['error' => $e->getMessage()], 500);
@@ -126,9 +126,15 @@ class PaymentController extends Controller
                 $subscription->update(['ends_at' => now()->addDays($periodDays), 'status' => 'active']);
             }
 
-            $user->contact_quota += $plan->contact_quota ?? 0;
-            $user->message_quota += $plan->message_quota ?? 0;
-            $user->credits += $plan->credits ?? 0;
+            $user->contact_quota = ($user->contact_quota === -1 || ($plan->contact_quota ?? 0) === -1)
+                ? -1
+                : ($user->contact_quota + ($plan->contact_quota ?? 0));
+            $user->message_quota = ($user->message_quota === -1 || ($plan->message_quota ?? 0) === -1)
+                ? -1
+                : ($user->message_quota + ($plan->message_quota ?? 0));
+            $user->credits = ($user->credits === -1 || ($plan->credits ?? 0) === -1)
+                ? -1
+                : ($user->credits + ($plan->credits ?? 0));
             $user->save();
 
             Payment::create([
@@ -148,5 +154,107 @@ class PaymentController extends Controller
         } catch (Exception $e) {
             return response()->json(['success' => false, 'error' => $e->getMessage()], 400);
         }
+    }
+
+    public function requestPlan(Request $request)
+    {
+        $data = $request->validate([
+            'plan_id' => 'required|integer|exists:plans,id',
+            'phone' => 'nullable|string|max:25',
+        ]);
+
+        $user = $request->user()->load('profile');
+        $plan = Plan::findOrFail($data['plan_id']);
+        $enteredPhone = trim((string) ($data['phone'] ?? ''));
+        $contactPhone = $enteredPhone !== '' ? $enteredPhone : ($user->phone ?: 'Not provided');
+        $profileId = $user->profile?->display_id ?? ('#' . $user->id);
+
+        $lead = \App\Models\Lead::create([
+            'display_id' => 'PR' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)),
+            'name' => $user->name,
+            'phone' => $contactPhone,
+            'email' => $user->email,
+            'source' => 'Plan Request',
+            'status' => 'New',
+            'created_by' => $user->id,
+        ]);
+
+        \App\Models\LeadNote::create([
+            'lead_id' => $lead->id,
+            'user_id' => $user->id,
+            'note' => "[TAG:Plan Request] [USER_ID:{$profileId}] Requested {$plan->name} (Rs {$plan->price})",
+        ]);
+
+        $mailSent = false;
+        try {
+            $smtpUser = \App\Models\SiteSetting::where('key', 'mail_username')->value('value');
+            $smtpPass = \App\Models\SiteSetting::where('key', 'mail_password')->value('value');
+            $smtpHost = \App\Models\SiteSetting::where('key', 'mail_host')->value('value') ?: config('mail.mailers.smtp.host', 'mail.diyamatrimony.in');
+            $smtpPort = (int) (\App\Models\SiteSetting::where('key', 'mail_port')->value('value') ?: config('mail.mailers.smtp.port', 465));
+            $smtpScheme = \App\Models\SiteSetting::where('key', 'mail_scheme')->value('value') ?: ($smtpPort === 465 ? 'smtps' : 'smtp');
+            $fromName = \App\Models\SiteSetting::where('key', 'mail_from_name')->value('value') ?: config('mail.from.name', 'Diya Matrimony');
+
+            if (!empty($smtpUser) && !empty($smtpPass)) {
+                config([
+                    'mail.default' => 'smtp',
+                    'mail.mailers.smtp.transport' => 'smtp',
+                    'mail.mailers.smtp.scheme' => $smtpScheme,
+                    'mail.mailers.smtp.host' => $smtpHost,
+                    'mail.mailers.smtp.port' => $smtpPort,
+                    'mail.mailers.smtp.username' => $smtpUser,
+                    'mail.mailers.smtp.password' => $smtpPass,
+                    'mail.from.address' => $smtpUser,
+                    'mail.from.name' => $fromName,
+                ]);
+            }
+
+            $savedNotifyEmail = trim((string) \App\Models\SiteSetting::where('key', 'mail_notify_to')->value('value'));
+            $adminEmails = $savedNotifyEmail !== ''
+                ? [$savedNotifyEmail]
+                : \App\Models\User::where('role', 'admin')
+                    ->whereNotNull('email')
+                    ->where('email', '!=', '')
+                    ->pluck('email')
+                    ->unique()
+                    ->values()
+                    ->all();
+
+            $frontendUrl = rtrim((string) config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+            $activateUrl = "{$frontendUrl}/admin?tab=planRequests&requestId={$lead->id}&planId={$plan->id}";
+
+            if (count($adminEmails) > 0) {
+                $body = "New Plan / Top-Up Activation Request — Diya Matrimony\n\n"
+                    . "User Name: {$user->name}\n"
+                    . "Profile ID: {$profileId}\n"
+                    . "Email: {$user->email}\n"
+                    . "Registered Phone: " . ($user->phone ?: 'N/A') . "\n"
+                    . "Entered Mobile: " . ($enteredPhone ?: 'Not provided') . "\n\n"
+                    . "Requested Plan: {$plan->name}\n"
+                    . "Price: Rs {$plan->price}\n"
+                    . "Interest Credits: " . ($plan->credits ?? 0) . "\n"
+                    . "Contact Views: " . ($plan->contact_quota ?? 0) . "\n"
+                    . "Direct Chats: " . ($plan->message_quota ?? 0) . "\n\n"
+                    . "Click below to open Admin Panel and enable Premium for this user:\n"
+                    . "{$activateUrl}\n";
+
+                foreach ($adminEmails as $adminEmail) {
+                    \App\Services\MailDispatchService::queueRaw(
+                        $adminEmail,
+                        "Plan Request: {$plan->name} — {$user->name}",
+                        $body
+                    );
+                }
+                $mailSent = true;
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Plan request mail failed: ' . $e->getMessage());
+        }
+
+        return response()->json([
+            'message' => 'Your plan activation request has been sent to our team. Staff will contact you and enable your plan shortly.',
+            'lead_id' => $lead->id,
+            'mail_sent' => $mailSent,
+            'activate_url' => $activateUrl ?? null,
+        ], 201);
     }
 }

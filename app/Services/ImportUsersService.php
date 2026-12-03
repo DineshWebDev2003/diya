@@ -55,7 +55,7 @@ class ImportUsersService
 
             $profileData = [
                 'user_id' => $user->id,
-                'display_id' => 'UK00' . (10000 + $user->id),
+                'display_id' => 'DM00' . (10000 + $user->id),
                 'religion' => $data['religion'] ?? null,
                 'community' => $data['community'] ?? $data['caste'] ?? null,
                 'mother_tongue' => $data['mother_tongue'] ?? null,

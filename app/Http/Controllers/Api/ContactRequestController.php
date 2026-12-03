@@ -37,12 +37,14 @@ class ContactRequestController extends Controller
             return response()->json(['message' => 'Contact request re-sent', 'request' => $existing->fresh()->load('target')]);
         }
 
-        // Deduct from contact_quota
-        if ($user->contact_quota < 1) {
-            return response()->json(['message' => 'Insufficient contact view credits. Please upgrade to send contact requests.'], 400);
-        }
+        // Deduct from contact_quota (unless unlimited: -1)
+        if ((int) $user->contact_quota !== -1) {
+            if ($user->contact_quota < 1) {
+                return response()->json(['message' => 'Insufficient contact view credits. Please upgrade to send contact requests.'], 400);
+            }
 
-        $user->decrement('contact_quota');
+            $user->decrement('contact_quota');
+        }
 
         $contactRequest = ContactRequest::create([
             'requester_id' => $user->id,

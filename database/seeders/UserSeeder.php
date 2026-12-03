@@ -30,7 +30,7 @@ class UserSeeder extends Seeder
                 'tob' => '09:00',
                 'password' => Hash::make('Uk@Admin@2026'),
             ]);
-            $this->createMemberProfile($admin, 'UK00001');
+            $this->createMemberProfile($admin, 'DM00001');
         }
 
         // 3 Staff
@@ -51,7 +51,7 @@ class UserSeeder extends Seeder
                     'tob' => '10:30',
 'password' => Hash::make('Uk@Admin@2026'),
                 ]);
-                $this->createMemberProfile($user, 'UK00' . (10001 + $user->id));
+                $this->createMemberProfile($user, 'DM00' . (10001 + $user->id));
             }
         }
 
@@ -99,7 +99,7 @@ class UserSeeder extends Seeder
                 'message_quota' => 15,
             ]);
 
-            $profile = $this->createMemberProfile($user, 'UK00' . (10001 + $user->id));
+            $profile = $this->createMemberProfile($user, 'DM00' . (10001 + $user->id));
 
             MemberProfile::where('id', $profile->id)->update([
                 'age' => $m['age'],

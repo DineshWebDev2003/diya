@@ -10,7 +10,7 @@ class NotificationSeeder extends Seeder
 {
     public function run(): void
     {
-        $me = User::whereHas('profile', fn($p) => $p->where('display_id', 'UK0010009'))->first();
+        $me = User::whereHas('profile', fn($p) => $p->where('display_id', 'DM0010009'))->first();
         if (!$me) {
             $me = User::where('role', 'member')->first();
         }

@@ -17,13 +17,18 @@ use App\Http\Controllers\Api\ReferenceDataController;
 use App\Http\Controllers\Api\StaffController;
 use Illuminate\Support\Facades\Route;
 
-// Public routes (no auth)
-Route::post('/auth/register', [AuthController::class, 'register']);
-Route::post('/auth/login', [AuthController::class, 'login']);
-Route::get('/auth/check-email', [AuthController::class, 'checkEmail']);
-Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
-Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
-Route::post('/auth/verify-otp', [AuthController::class, 'verifyOtp']);
+// Public routes (no auth) — with brute-force & spam rate limits
+Route::middleware('throttle:auth')->group(function () {
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::post('/auth/google', [AuthController::class, 'google']);
+    Route::get('/auth/check-email', [AuthController::class, 'checkEmail']);
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+});
+Route::post('/auth/verify-otp', [AuthController::class, 'verifyOtp'])->middleware('throttle:otp');
+Route::post('/auth/send-register-otp', [AuthController::class, 'sendRegisterOtp'])->middleware('throttle:otp');
+Route::post('/auth/verify-register-otp', [AuthController::class, 'verifyRegisterOtp'])->middleware('throttle:otp');
 
 Route::get('/plans', [PublicController::class, 'plans']);
 Route::get('/success-stories', [PublicController::class, 'successStories']);
@@ -32,8 +37,8 @@ Route::get('/blog/{slug}', [PublicController::class, 'showBlog']);
 Route::get('/faqs', [PublicController::class, 'faqs']);
 Route::get('/pages/{slug}', [PublicController::class, 'showPage']);
 Route::get('/settings', [PublicController::class, 'getSettings']);
-Route::post('/contact', [PublicController::class, 'contact']);
-Route::post('/track-visit', [PublicController::class, 'trackVisit']);
+Route::post('/contact', [PublicController::class, 'contact'])->middleware('throttle:contact');
+Route::post('/track-visit', [PublicController::class, 'trackVisit'])->middleware('throttle:traffic');
 Route::get('/payment-gateways', [PublicController::class, 'paymentGateways']);
 
 Route::get('/reference/religions', [ReferenceDataController::class, 'religions']);
@@ -52,7 +57,7 @@ Route::get('/members/{id}', [MemberController::class, 'show'])->where('id', '^(?
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/user', [AuthController::class, 'me']);
-    Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
+    Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->middleware('throttle:change-password');
     
     Route::get('/dashboard', [DashboardController::class, 'index']);
     Route::get('/members/recommended', [MemberController::class, 'recommended']);
@@ -72,6 +77,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/interests/received', [InterestController::class, 'received']);
     Route::post('/interests', [InterestController::class, 'send']);
     Route::put('/interests/{interest}', [InterestController::class, 'respond']);
+    Route::delete('/interests/{interest}', [InterestController::class, 'withdraw']);
     
     Route::get('/conversations', [MessageController::class, 'conversations']);
     Route::get('/conversations/{conversation}/messages', [MessageController::class, 'messages']);
@@ -82,6 +88,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/notifications/{id}/read', [NotificationController::class, 'markRead']);
     
     Route::get('/payments', [PaymentController::class, 'index']);
+    Route::post('/plan-requests', [PaymentController::class, 'requestPlan']);
     Route::post('/payments/create-order', [PaymentController::class, 'createOrder']);
     Route::post('/payments/verify', [PaymentController::class, 'verifyPayment']);
     
@@ -111,7 +118,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/profile', [AdminController::class, 'profile']);
         Route::put('/profile', [AdminController::class, 'updateProfile']);
         Route::post('/profile/photo', [AdminController::class, 'uploadProfilePhoto']);
-        Route::post('/profile/change-password', [AdminController::class, 'changePasswordSelf']);
+        Route::post('/profile/change-password', [AdminController::class, 'changePasswordSelf'])->middleware('throttle:change-password');
 
         // Staff notes — admin & staff only (manager.permission:staff_notes)
         Route::middleware('manager.permission:staff_notes')->group(function () {
@@ -131,7 +138,13 @@ Route::middleware('auth:sanctum')->group(function () {
         // Settings + Dashboard (no permission needed)
         Route::get('/settings', [AdminController::class, 'getSettings']);
         Route::post('/settings', [AdminController::class, 'updateSettings']);
-        Route::post('/verify-password', [AdminController::class, 'verifyPassword']);
+        Route::post('/verify-password', [AdminController::class, 'verifyPassword'])->middleware('throttle:change-password');
+        Route::get('/plan-requests', [AdminController::class, 'planRequests']);
+        Route::post('/plan-requests/{leadId}/activate', [AdminController::class, 'activatePlanRequest']);
+        Route::post('/assign-plan', [AdminController::class, 'assignPlan']);
+        Route::post('/leads/{id}/assign-staff', [AdminController::class, 'assignLeadToStaff']);
+        Route::get('/staff-tracking', [AdminController::class, 'staffDayWiseTracking']);
+        Route::get('/members-lookup', [AdminController::class, 'memberLookup']);
         Route::get('/dashboard', [AdminController::class, 'dashboard']);
 
         // Manager permissions endpoint (to drive frontend sidebar)
@@ -313,6 +326,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/leads/{lead}/notes', [StaffController::class, 'leadNotes']);
         Route::post('/leads/{lead}/notes', [StaffController::class, 'storeLeadNote']);
         Route::post('/create-user', [StaffController::class, 'createUser']);
+        Route::post('/upload', [AdminController::class, 'uploadFile']);
         Route::get('/monthly-report', [StaffController::class, 'monthlyReport']);
         Route::get('/notes', [StaffNoteController::class, 'index']);
         Route::post('/notes', [StaffNoteController::class, 'store']);

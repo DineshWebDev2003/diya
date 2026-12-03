@@ -44,6 +44,13 @@ class MemberController extends Controller
         if ($request->age_min && $request->age_max) {
             $query->whereHas('profile', fn($q) => $q->whereBetween('age', [$request->age_min, $request->age_max]));
         }
+        if ($request->search) {
+            $search = trim((string) $request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhereHas('profile', fn($p) => $p->where('display_id', 'like', "%{$search}%"));
+            });
+        }
 
         MemberVisibility::applyGenderScope($query, $user, $request->gender);
         MemberVisibility::applyBlockScope($query, $user);
@@ -341,8 +348,8 @@ class MemberController extends Controller
                 if (is_numeric($id)) {
                     $q->orWhere('id', (int)$id);
                 }
-                // Handle UK00 format: UK00{10000+user_id}
-                if (preg_match('/^UK00(\d{4,})$/', $id, $m)) {
+                // Handle DM00/UK00 format: DM00{10000+user_id}
+                if (preg_match('/^(?:DM|UK)00(\d{4,})$/', $id, $m)) {
                     $userIdFromDisplay = (int)$m[1] - 10000;
                     if ($userIdFromDisplay > 0) {
                         $q->orWhere('id', $userIdFromDisplay);
@@ -490,7 +497,7 @@ class MemberController extends Controller
                 if (is_numeric($id)) {
                     $q->orWhere('id', (int)$id);
                 }
-                if (preg_match('/^UK00(\d{4,})$/', $id, $m)) {
+                if (preg_match('/^(?:DM|UK)00(\d{4,})$/', $id, $m)) {
                     $userIdFromDisplay = (int)$m[1] - 10000;
                     if ($userIdFromDisplay > 0) {
                         $q->orWhere('id', $userIdFromDisplay);
@@ -517,13 +524,15 @@ class MemberController extends Controller
         }
 
         $settings = \App\Models\SiteSetting::pluck('value', 'key');
-        if ($user->contact_quota < 1) {
-            return response()->json([
-                'message' => 'Insufficient contact view credits. Please top up your account to view contact details.',
-                'is_premium' => $user->isPremium(),
-            ], 400);
+        if ((int) $user->contact_quota !== -1) {
+            if ($user->contact_quota < 1) {
+                return response()->json([
+                    'message' => 'Insufficient contact view credits. Please top up your account to view contact details.',
+                    'is_premium' => $user->isPremium(),
+                ], 400);
+            }
+            $user->decrement('contact_quota');
         }
-        $user->decrement('contact_quota');
 
         $user->unlockedProfiles()->attach($oppositeUser->id);
 

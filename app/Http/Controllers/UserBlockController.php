@@ -53,7 +53,7 @@ class UserBlockController extends Controller
                 'photo'      => $photo,
                 'gender'     => $user->gender ?? $profile?->gender ?? null,
                 'city'       => $profile?->city ?? null,
-                'display_id' => $profile?->display_id ?? ('UK' . str_pad($user->id, 6, '0', STR_PAD_LEFT)),
+                'display_id' => $profile?->display_id ?? ('DM' . str_pad($user->id, 6, '0', STR_PAD_LEFT)),
             ];
         })->filter()->values();
 

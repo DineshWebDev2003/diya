@@ -18,6 +18,7 @@ class DashboardController extends Controller
         $sentCount = $user->sentInterests()->count();
         $receivedCount = $user->receivedInterests()->count();
         $unreadMessages = $user->notifications()->where('type', 'message')->where('read', false)->count();
+        $savedCount = $user->savedProfiles()->count();
         $profileViews = rand(800, 1500); // In production, track actual views
 
         $oppositeGender = $user->gender === 'male' ? 'female' : ($user->gender === 'female' ? 'male' : null);
@@ -109,6 +110,7 @@ class DashboardController extends Controller
                 'gender' => $user->gender ?? $user->profile?->gender,
                 'gallery' => $user->profile?->gallery?->pluck('image_url') ?? [],
                 'is_premium' => $user->activeSubscription?->plan?->slug !== null,
+                'premium' => $user->isPremium(),
                 'profile_completion' => $this->profileCompletion->completionPercent($user),
                 'profile_complete' => $this->profileCompletion->isEssentiallyComplete($user),
                 'missing_fields' => $this->profileCompletion->missingFields($user),
@@ -124,6 +126,7 @@ class DashboardController extends Controller
                 'interests_received' => $receivedCount,
                 'interests_sent' => $sentCount,
                 'messages' => $unreadMessages . ' unread',
+                'saved' => $savedCount,
             ],
             'matches' => MemberResource::collection($matches),
             'notifications' => $notifications,

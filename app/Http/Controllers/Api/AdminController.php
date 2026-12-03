@@ -19,6 +19,7 @@ use App\Models\BloodGroup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use App\Http\Resources\MemberResource;
 use App\Services\StaffPerformanceService;
@@ -174,8 +175,12 @@ class AdminController extends Controller
 
         $additional = [
             'counts' => [
+                'all' => (clone $baseCountQuery)->count(),
                 'male' => (clone $baseCountQuery)->where('gender', 'male')->count(),
                 'female' => (clone $baseCountQuery)->where('gender', 'female')->count(),
+                'premium' => (clone $baseCountQuery)->whereHas('profile', fn($p) => $p->where('premium', true))->count(),
+                'premium_male' => (clone $baseCountQuery)->where('gender', 'male')->whereHas('profile', fn($p) => $p->where('premium', true))->count(),
+                'premium_female' => (clone $baseCountQuery)->where('gender', 'female')->whereHas('profile', fn($p) => $p->where('premium', true))->count(),
             ]
         ];
 
@@ -189,6 +194,13 @@ class AdminController extends Controller
     public function updateUser(Request $request, $id)
     {
         $user = User::findOrFail($id);
+        $actor = $request->user();
+        $isAdmin = $actor->role === 'admin' || $actor->hasRole('admin') || $actor->hasRole('super-admin');
+
+        if (($user->role === 'admin' || $user->hasRole('admin') || $user->hasRole('super-admin')) && !$isAdmin) {
+            return response()->json(['message' => 'Only administrators can modify admin accounts.'], 403);
+        }
+
         $profile = $user->profile;
 
         $data = $request->validate([
@@ -208,6 +220,7 @@ class AdminController extends Controller
             'community' => 'sometimes|nullable|string',
             'mother_tongue' => 'sometimes|nullable|string',
             'motherTongue' => 'sometimes|nullable|string',
+            'profile_for' => 'sometimes|nullable|string|max:50',
             'city' => 'sometimes|nullable|string',
             'state' => 'sometimes|nullable|string',
             'profession' => 'sometimes|nullable|string',
@@ -245,6 +258,9 @@ class AdminController extends Controller
         }
         if (!empty($data['role'])) {
             $requestedRole = $data['role'];
+            if (in_array(strtolower($requestedRole), ['admin', 'super-admin'], true) && !$isAdmin) {
+                return response()->json(['message' => 'Only administrators can assign admin roles.'], 403);
+            }
             if (in_array($requestedRole, ['member', 'staff', 'manager', 'admin'], true)) {
                 $userData['role'] = $requestedRole;
             } else {
@@ -267,7 +283,7 @@ class AdminController extends Controller
             'motherTongue' => 'mother_tongue',
             'maritalStatus' => 'marital_status',
         ];
-        foreach (['bio', 'height', 'religion', 'community', 'city', 'state', 'profession', 'education', 'income', 'premium', 'verified', 'featured', 'photo', 'smoking_status', 'drinking_status', 'disability'] as $field) {
+        foreach (['bio', 'height', 'religion', 'community', 'city', 'state', 'profession', 'education', 'income', 'premium', 'verified', 'featured', 'photo', 'smoking_status', 'drinking_status', 'disability', 'profile_for'] as $field) {
             if (array_key_exists($field, $data)) {
                 $profileData[$field] = $data[$field];
             }
@@ -333,9 +349,15 @@ class AdminController extends Controller
                     $profile->update(['premium' => true]);
                 }
                 // Add plan quotas to the user
-                $user->contact_quota += $plan->contact_quota ?? 0;
-                $user->message_quota += $plan->message_quota ?? 0;
-                $user->credits += $plan->credits ?? 0;
+                $user->contact_quota = ($user->contact_quota === -1 || ($plan->contact_quota ?? 0) === -1)
+                    ? -1
+                    : ($user->contact_quota + ($plan->contact_quota ?? 0));
+                $user->message_quota = ($user->message_quota === -1 || ($plan->message_quota ?? 0) === -1)
+                    ? -1
+                    : ($user->message_quota + ($plan->message_quota ?? 0));
+                $user->credits = ($user->credits === -1 || ($plan->credits ?? 0) === -1)
+                    ? -1
+                    : ($user->credits + ($plan->credits ?? 0));
                 $user->save();
                 $user->subscriptions()->where('status', 'active')->where('plan_id', '!=', $planIdField)->update(['status' => 'expired']);
                 $sub = $user->subscriptions()->where('status', 'active')->where('plan_id', $planIdField)->first();
@@ -344,7 +366,7 @@ class AdminController extends Controller
                         'user_id' => $user->id,
                         'plan_id' => $planIdField,
                         'starts_at' => now(),
-                        'ends_at' => now()->addYear(),
+                        'ends_at' => $plan->computeEndsAt(),
                         'status' => 'active',
                     ]);
                 }
@@ -411,9 +433,9 @@ class AdminController extends Controller
                 if ($user && $plan) {
                     // Update user stats according to plan allowances
                     $user->update([
-                        'credits' => $user->credits + $plan->credits,
-                        'contact_quota' => $user->contact_quota + $plan->contact_quota,
-                        'message_quota' => $user->message_quota + $plan->message_quota,
+                        'credits' => ($user->credits === -1 || ($plan->credits ?? 0) === -1) ? -1 : ($user->credits + ($plan->credits ?? 0)),
+                        'contact_quota' => ($user->contact_quota === -1 || ($plan->contact_quota ?? 0) === -1) ? -1 : ($user->contact_quota + ($plan->contact_quota ?? 0)),
+                        'message_quota' => ($user->message_quota === -1 || ($plan->message_quota ?? 0) === -1) ? -1 : ($user->message_quota + ($plan->message_quota ?? 0)),
                     ]);
 
                     // Add subscription record
@@ -421,7 +443,7 @@ class AdminController extends Controller
                         'user_id' => $user->id,
                         'plan_id' => $plan->id,
                         'starts_at' => now(),
-                        'ends_at' => now()->addDays(30), // standard 30 day package duration
+                        'ends_at' => $plan->computeEndsAt(),
                         'status' => 'active',
                     ]);
                 }
@@ -429,6 +451,180 @@ class AdminController extends Controller
         }
 
         return response()->json(['message' => 'Selected users premium status and membership plan updated successfully']);
+    }
+
+    private function activateUserPlan(User $user, Plan $plan): void
+    {
+        \App\Models\MemberProfile::updateOrCreate(
+            ['user_id' => $user->id],
+            ['premium' => true]
+        );
+
+        $user->update([
+            'credits' => ($user->credits === -1 || ($plan->credits ?? 0) === -1) ? -1 : (($user->credits ?? 0) + ($plan->credits ?? 0)),
+            'contact_quota' => ($user->contact_quota === -1 || ($plan->contact_quota ?? 0) === -1) ? -1 : (($user->contact_quota ?? 0) + ($plan->contact_quota ?? 0)),
+            'message_quota' => ($user->message_quota === -1 || ($plan->message_quota ?? 0) === -1) ? -1 : (($user->message_quota ?? 0) + ($plan->message_quota ?? 0)),
+        ]);
+
+        \App\Models\Subscription::where('user_id', $user->id)
+            ->where('status', 'active')
+            ->update(['status' => 'replaced']);
+
+        \App\Models\Subscription::create([
+            'user_id' => $user->id,
+            'plan_id' => $plan->id,
+            'starts_at' => now(),
+            'ends_at' => $plan->computeEndsAt(),
+            'status' => 'active',
+        ]);
+
+        \App\Models\Notification::create([
+            'user_id' => $user->id,
+            'type' => 'plan_activated',
+            'title' => 'Premium Plan Activated',
+            'message' => "Your {$plan->name} membership plan is now active!",
+        ]);
+    }
+
+    public function planRequests(Request $request)
+    {
+        $leads = Lead::where('source', 'Plan Request')
+            ->with(['assignedStaff:id,name', 'notes' => fn($q) => $q->with('author:id,name')->latest()])
+            ->latest()
+            ->get();
+
+        $userIds = $leads->pluck('created_by')->filter()->unique()->values();
+        $users = User::whereIn('id', $userIds)
+            ->with(['profile', 'activeSubscription.plan'])
+            ->get()
+            ->keyBy('id');
+
+        $plans = Plan::where('is_active', true)->orderBy('price')->get();
+        $staffList = User::where('role', 'staff')->orderBy('name')->get(['id', 'name']);
+
+        $items = $leads->map(function ($lead) use ($users, $plans) {
+            $user = $lead->created_by ? $users->get($lead->created_by) : null;
+            if (!$user && $lead->email) {
+                $user = User::where('email', $lead->email)->with(['profile', 'activeSubscription.plan'])->first();
+            }
+            $latestNoteObj = $lead->notes->first();
+            $latestNote = $latestNoteObj?->note ?? '';
+            $requestedPlanName = null;
+            if (preg_match('/Requested\s+(.+?)\s*\(Rs/i', $latestNote, $m)) {
+                $requestedPlanName = trim($m[1]);
+            }
+            $matchedPlan = $requestedPlanName
+                ? $plans->first(fn($p) => strcasecmp($p->name, $requestedPlanName) === 0)
+                : null;
+
+            return [
+                'id' => $lead->id,
+                'display_id' => $lead->display_id,
+                'name' => $lead->name,
+                'phone' => $lead->phone,
+                'email' => $lead->email,
+                'status' => $lead->status,
+                'note' => $latestNote,
+                'assigned_to' => $lead->assigned_to,
+                'assigned_staff_name' => $lead->assignedStaff?->name,
+                'follow_up_at' => $latestNoteObj?->follow_up_at?->toIso8601String(),
+                'remarks' => $lead->notes->take(5)->map(fn($n) => [
+                    'id' => $n->id,
+                    'note' => $n->note,
+                    'author' => $n->author?->name ?? 'System',
+                    'follow_up_at' => $n->follow_up_at?->toIso8601String(),
+                    'status' => $n->status,
+                    'created_at' => $n->created_at?->toIso8601String(),
+                ])->values(),
+                'requested_plan_name' => $requestedPlanName,
+                'requested_plan_id' => $matchedPlan?->id,
+                'user_id' => $user?->id,
+                'profile_id' => $user?->profile?->display_id ?? ($user ? '#' . $user->id : null),
+                'is_premium' => (bool) ($user?->profile?->premium ?? false),
+                'active_plan' => $user?->activeSubscription?->plan?->name,
+                'created_at' => $lead->created_at?->toIso8601String(),
+            ];
+        });
+
+        return response()->json([
+            'requests' => $items,
+            'plans' => $plans,
+            'staff' => $staffList,
+        ]);
+    }
+
+    public function activatePlanRequest(Request $request, $leadId)
+    {
+        $data = $request->validate([
+            'plan_id' => 'required|integer|exists:plans,id',
+        ]);
+
+        $lead = Lead::findOrFail($leadId);
+        $plan = Plan::findOrFail($data['plan_id']);
+
+        $user = $lead->created_by
+            ? User::find($lead->created_by)
+            : User::where('email', $lead->email)->first();
+
+        if (!$user) {
+            return response()->json(['message' => 'Associated member user not found.'], 404);
+        }
+
+        $this->activateUserPlan($user, $plan);
+        $lead->update(['status' => 'Converted']);
+
+        return response()->json([
+            'message' => "{$user->name} upgraded to {$plan->name} (Premium).",
+        ]);
+    }
+
+    public function assignPlan(Request $request)
+    {
+        $data = $request->validate([
+            'user_id' => 'required|integer|exists:users,id',
+            'plan_id' => 'required|integer|exists:plans,id',
+        ]);
+
+        $user = User::findOrFail($data['user_id']);
+        $plan = Plan::findOrFail($data['plan_id']);
+
+        $this->activateUserPlan($user, $plan);
+
+        Lead::where('source', 'Plan Request')
+            ->where('created_by', $user->id)
+            ->where('status', '!=', 'Converted')
+            ->update(['status' => 'Converted']);
+
+        return response()->json([
+            'message' => "Assigned {$plan->name} to {$user->name} and enabled Premium.",
+        ]);
+    }
+
+    public function memberLookup(Request $request)
+    {
+        $q = trim((string) $request->query('q', ''));
+        $query = User::where('role', 'member')->with(['profile', 'activeSubscription.plan']);
+
+        if ($q !== '') {
+            $query->where(function ($sub) use ($q) {
+                $sub->where('name', 'like', "%{$q}%")
+                    ->orWhere('email', 'like', "%{$q}%")
+                    ->orWhere('phone', 'like', "%{$q}%")
+                    ->orWhereHas('profile', fn($p) => $p->where('display_id', 'like', "%{$q}%"));
+            });
+        }
+
+        $members = $query->latest()->limit(25)->get()->map(fn($u) => [
+            'id' => $u->id,
+            'name' => $u->name,
+            'email' => $u->email,
+            'phone' => $u->phone,
+            'display_id' => $u->profile?->display_id ?? ('#' . $u->id),
+            'premium' => (bool) ($u->profile?->premium ?? false),
+            'active_plan' => $u->activeSubscription?->plan?->name,
+        ]);
+
+        return response()->json($members);
     }
 
     public function bulkVerifyUsers(Request $request)
@@ -462,10 +658,39 @@ class AdminController extends Controller
     public function changePasswordSelf(Request $request)
     {
         $data = $request->validate([
-            'password' => 'required|string|min:8',
+            'current_password' => 'required|string',
+            'new_password' => 'required_without:password|string|min:8|confirmed|different:current_password',
+            'password' => 'required_without:new_password|string|min:8|different:current_password',
         ]);
 
-        $request->user()->update(['password' => Hash::make($data['password'])]);
+        $user = $request->user();
+        $lockKey = 'pwd-change-fail:' . $user->id . '|' . $request->ip();
+
+        if (RateLimiter::tooManyAttempts($lockKey, 5)) {
+            $seconds = RateLimiter::availableIn($lockKey);
+            return response()->json([
+                'message' => "Too many incorrect password attempts. Please try again in {$seconds} seconds.",
+            ], 429);
+        }
+
+        if (!Hash::check($data['current_password'], $user->password)) {
+            RateLimiter::hit($lockKey, 900);
+            $remaining = max(0, 5 - RateLimiter::attempts($lockKey));
+            return response()->json([
+                'message' => $remaining > 0
+                    ? "Current password is incorrect. {$remaining} attempt(s) remaining."
+                    : 'Too many incorrect password attempts. Locked for 15 minutes.',
+            ], $remaining > 0 ? 422 : 429);
+        }
+
+        RateLimiter::clear($lockKey);
+        $newPwd = $data['new_password'] ?? $data['password'];
+        $user->update(['password' => Hash::make($newPwd)]);
+
+        $currentTokenId = $user->currentAccessToken()?->id;
+        if ($currentTokenId) {
+            $user->tokens()->where('id', '!=', $currentTokenId)->delete();
+        }
 
         return response()->json(['message' => 'Password changed successfully']);
     }
@@ -490,6 +715,24 @@ class AdminController extends Controller
             'city' => 'nullable|string|max:100',
             'mother_tongue' => 'nullable|string|max:50',
             'profile_for' => 'nullable|string|max:50',
+            'bio' => 'nullable|string|max:1000',
+            'height' => 'nullable|string|max:50',
+            'marital_status' => 'nullable|string|max:50',
+            'blood_group' => 'nullable|string|max:20',
+            'skin_colour' => 'nullable|string|max:50',
+            'smoking_status' => 'nullable|in:yes,no',
+            'drinking_status' => 'nullable|in:yes,no',
+            'disability' => 'nullable|in:yes,no',
+            'education' => 'nullable|string|max:255',
+            'profession' => 'nullable|string|max:255',
+            'income' => 'nullable|string|max:100',
+            'photo' => 'nullable|string|max:2048',
+            'premium' => 'nullable|boolean',
+            'verified' => 'nullable|boolean',
+            'featured' => 'nullable|boolean',
+            'plan_id' => 'nullable|integer|exists:plans,id',
+            'family' => 'nullable|array',
+            'partnerPrefs' => 'nullable|array',
         ]);
 
         $data['religion'] = $data['religion'] ?? 'Other';
@@ -498,6 +741,11 @@ class AdminController extends Controller
         $data['city'] = $data['city'] ?? 'Chennai';
 
         $requestedRole = $data['role'] ?? 'member';
+        $actor = $request->user();
+        $isAdmin = $actor->role === 'admin' || $actor->hasRole('admin') || $actor->hasRole('super-admin');
+        if (in_array(strtolower($requestedRole), ['admin', 'super-admin'], true) && !$isAdmin) {
+            return response()->json(['message' => 'Only administrators can create admin accounts.'], 403);
+        }
         $user = $this->memberUserService->create($data);
 
         if ($requestedRole && $requestedRole !== 'member') {
@@ -528,9 +776,9 @@ class AdminController extends Controller
         if ($request->hasFile('image')) {
             $file = $request->file('image');
             $maxWidth = 1000;
-            $jpegQuality = 75;
+            $webpQuality = 82;
 
-            if (function_exists('imagecreatefromstring')) {
+            if (function_exists('imagecreatefromstring') && function_exists('imagewebp')) {
                 $contents = file_get_contents($file->getRealPath());
                 $src = @imagecreatefromstring($contents);
 
@@ -547,16 +795,23 @@ class AdminController extends Controller
                     }
 
                     $dst = imagecreatetruecolor($newWidth, $newHeight);
+
+                    imagealphablending($dst, false);
+                    imagesavealpha($dst, true);
+                    $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+                    imagefilledrectangle($dst, 0, 0, $newWidth, $newHeight, $transparent);
+                    imagealphablending($dst, true);
+
                     imagecopyresampled($dst, $src, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
 
-                    $filename = uniqid('img_') . '.jpg';
+                    $filename = uniqid('img_') . '.webp';
                     $fullPath = storage_path("app/public/{$folder}/" . $filename);
 
                     if (!is_dir(dirname($fullPath))) {
                         mkdir(dirname($fullPath), 0755, true);
                     }
 
-                    imagejpeg($dst, $fullPath, $jpegQuality);
+                    imagewebp($dst, $fullPath, $webpQuality);
                     imagedestroy($dst);
                     imagedestroy($src);
 
@@ -720,6 +975,10 @@ class AdminController extends Controller
             $settings['razorpay_key_secret_masked'] = true;
             $settings['razorpay_key_secret'] = '••••••••';
         }
+        if (!empty($settings['mail_password'])) {
+            $settings['mail_password_masked'] = true;
+            $settings['mail_password'] = '••••••••';
+        }
 
         $settings['razorpay_source'] = !empty($settings['razorpay_key_id'])
             ? 'database'
@@ -730,9 +989,23 @@ class AdminController extends Controller
     public function verifyPassword(Request $request)
     {
         $data = $request->validate(['password' => 'required|string']);
-        if (\Illuminate\Support\Facades\Hash::check($data['password'], $request->user()->password)) {
+        $user = $request->user();
+        $lockKey = 'pwd-verify-fail:' . $user->id . '|' . $request->ip();
+
+        if (RateLimiter::tooManyAttempts($lockKey, 5)) {
+            $seconds = RateLimiter::availableIn($lockKey);
+            return response()->json([
+                'verified' => false,
+                'message' => "Too many incorrect password attempts. Try again in {$seconds} seconds.",
+            ], 429);
+        }
+
+        if (Hash::check($data['password'], $user->password)) {
+            RateLimiter::clear($lockKey);
             return response()->json(['verified' => true]);
         }
+
+        RateLimiter::hit($lockKey, 900);
         return response()->json(['verified' => false, 'message' => 'Incorrect password'], 403);
     }
 
@@ -742,10 +1015,10 @@ class AdminController extends Controller
             'settings' => 'required|array',
         ]);
         foreach ($data['settings'] as $key => $value) {
-            if ($key === 'razorpay_key_secret' && ($value === '••••••••' || $value === '')) {
+            if (in_array($key, ['razorpay_key_secret', 'mail_password'], true) && ($value === '••••••••' || $value === '')) {
                 continue;
             }
-            if (in_array($key, ['razorpay_key_secret_masked', 'razorpay_source'], true)) {
+            if (in_array($key, ['razorpay_key_secret_masked', 'razorpay_source', 'mail_password_masked'], true)) {
                 continue;
             }
             \App\Models\SiteSetting::updateOrCreate(['key' => $key], ['value' => $value]);
@@ -766,9 +1039,9 @@ class AdminController extends Controller
             'popular' => 'required|boolean',
             'features' => 'required|array',
             'features.*' => 'string',
-            'contact_quota' => 'nullable|integer|min:0',
-            'message_quota' => 'nullable|integer|min:0',
-            'credits' => 'nullable|integer|min:0',
+            'contact_quota' => 'nullable|integer|min:-1',
+            'message_quota' => 'nullable|integer|min:-1',
+            'credits' => 'nullable|integer|min:-1',
             'interest_express_limit' => 'nullable|integer|min:-1',
             'profile_show_limit' => 'nullable|integer|min:-1',
             'image_upload_limit' => 'nullable|integer|min:-1',
@@ -789,9 +1062,9 @@ class AdminController extends Controller
             'popular' => 'required|boolean',
             'features' => 'required|array',
             'features.*' => 'string',
-            'contact_quota' => 'nullable|integer|min:0',
-            'message_quota' => 'nullable|integer|min:0',
-            'credits' => 'nullable|integer|min:0',
+            'contact_quota' => 'nullable|integer|min:-1',
+            'message_quota' => 'nullable|integer|min:-1',
+            'credits' => 'nullable|integer|min:-1',
             'interest_express_limit' => 'nullable|integer|min:-1',
             'profile_show_limit' => 'nullable|integer|min:-1',
             'image_upload_limit' => 'nullable|integer|min:-1',
@@ -843,7 +1116,7 @@ class AdminController extends Controller
             'assigned_to' => 'nullable|exists:users,id,role,staff',
         ]);
         
-        $data['display_id'] = 'L' . strtoupper(uniqid());
+        $data['display_id'] = 'LD' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8));
         $data['created_by'] = $request->user()->id;
         if (!isset($data['status'])) $data['status'] = 'New';
         if (!isset($data['source'])) $data['source'] = 'Admin';
@@ -877,13 +1150,123 @@ class AdminController extends Controller
         $lead = Lead::findOrFail($id);
         $data = $request->validate([
             'note' => 'required|string|max:2000',
+            'follow_up_at' => 'nullable|date',
+            'status' => 'nullable|in:pending,completed,cancelled',
         ]);
         $note = \App\Models\LeadNote::create([
             'lead_id' => $lead->id,
             'user_id' => $request->user()->id,
             'note' => $data['note'],
+            'follow_up_at' => $data['follow_up_at'] ?? null,
+            'status' => $data['status'] ?? 'pending',
         ]);
-        return response()->json(['message' => 'Note added', 'note' => $note], 201);
+        return response()->json(['message' => 'Note added', 'note' => $note->load('author:id,name')], 201);
+    }
+
+    public function assignLeadToStaff(Request $request, $id)
+    {
+        $lead = Lead::findOrFail($id);
+        $data = $request->validate([
+            'assigned_to' => 'required|integer|exists:users,id',
+            'duration' => 'nullable|string|in:today,24h,3d,7d',
+            'follow_up_at' => 'nullable|date',
+            'remark' => 'nullable|string|max:2000',
+        ]);
+
+        $staff = User::findOrFail($data['assigned_to']);
+        $lead->update(['assigned_to' => $staff->id]);
+
+        $followUpAt = null;
+        if (!empty($data['follow_up_at'])) {
+            $followUpAt = \Carbon\Carbon::parse($data['follow_up_at']);
+        } elseif (!empty($data['duration'])) {
+            $followUpAt = match ($data['duration']) {
+                'today' => now()->endOfDay(),
+                '24h' => now()->addHours(24),
+                '3d' => now()->addDays(3),
+                '7d' => now()->addDays(7),
+                default => null,
+            };
+        }
+
+        $remarkText = trim((string) ($data['remark'] ?? ''));
+        $noteBody = $remarkText !== ''
+            ? $remarkText
+            : "Assigned to {$staff->name}" . (!empty($data['duration']) ? " (Duration: {$data['duration']})" : '');
+
+        \App\Models\LeadNote::create([
+            'lead_id' => $lead->id,
+            'user_id' => $request->user()->id,
+            'note' => $noteBody,
+            'follow_up_at' => $followUpAt,
+            'status' => 'pending',
+        ]);
+
+        return response()->json([
+            'message' => "Request {$lead->display_id} assigned to {$staff->name}.",
+            'lead' => $lead->fresh(['assignedStaff:id,name', 'notes.author:id,name']),
+        ]);
+    }
+
+    public function staffDayWiseTracking(Request $request)
+    {
+        $staffUsers = User::where('role', 'staff')->orderBy('name')->get(['id', 'name']);
+
+        $query = \App\Models\LeadNote::with([
+            'author:id,name,role',
+            'lead:id,display_id,name,phone,source,status,assigned_to',
+            'lead.assignedStaff:id,name',
+        ])->latest();
+
+        if ($request->filled('staff_id')) {
+            $staffId = (int) $request->staff_id;
+            $query->where(function ($q) use ($staffId) {
+                $q->where('user_id', $staffId)
+                  ->orWhereHas('lead', fn ($l) => $l->where('assigned_to', $staffId));
+            });
+        } else {
+            $staffIds = $staffUsers->pluck('id');
+            $query->where(function ($q) use ($staffIds) {
+                $q->whereIn('user_id', $staffIds)
+                  ->orWhereHas('lead', fn ($l) => $l->whereIn('assigned_to', $staffIds));
+            });
+        }
+
+        if ($request->filled('date')) {
+            $query->whereDate('created_at', $request->date);
+        }
+
+        $notes = $query->limit(200)->get();
+
+        $grouped = $notes->groupBy(fn ($n) => $n->created_at?->format('Y-m-d') ?? 'Unknown')
+            ->map(function ($dayNotes, $date) {
+                return [
+                    'date' => $date,
+                    'count' => $dayNotes->count(),
+                    'items' => $dayNotes->map(fn ($n) => [
+                        'id' => $n->id,
+                        'request_id' => $n->lead?->display_id ?? ('#' . $n->lead_id),
+                        'lead_id' => $n->lead_id,
+                        'lead_name' => $n->lead?->name ?? 'Unknown',
+                        'lead_phone' => $n->lead?->phone ?? '',
+                        'source' => $n->lead?->source ?? 'Lead',
+                        'lead_status' => $n->lead?->status ?? 'New',
+                        'staff_name' => $n->author?->role === 'staff'
+                            ? $n->author->name
+                            : ($n->lead?->assignedStaff?->name ?? $n->author?->name ?? 'Staff'),
+                        'remark' => $n->note,
+                        'follow_up_at' => $n->follow_up_at?->toIso8601String(),
+                        'note_status' => $n->status,
+                        'time' => $n->created_at?->format('h:i A'),
+                    ])->values(),
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'staff' => $staffUsers,
+            'days' => $grouped,
+        ]);
     }
 
     public function bulkAssign(Request $request) {
@@ -1270,7 +1653,7 @@ class AdminController extends Controller
         ]);
         $maxId = Caste::max('id') ?? 0;
         $caste = Caste::create(['id' => $maxId + 1, 'name' => $data['name'], 'religion_id' => $data['religion_id']]);
-        Cache::forget('ref:castes:*');
+        Cache::forever('ref:castes:v', ((int) Cache::get('ref:castes:v', 1)) + 1);
         return response()->json($caste->load('religion'), 201);
     }
 
@@ -1279,7 +1662,7 @@ class AdminController extends Controller
         $caste = Caste::findOrFail($id);
         $data = $request->validate(['name' => 'required|string|max:100', 'religion_id' => 'nullable|exists:religions,id']);
         $caste->update($data);
-        Cache::forget('ref:castes:*');
+        Cache::forever('ref:castes:v', ((int) Cache::get('ref:castes:v', 1)) + 1);
         return response()->json($caste->load('religion'));
     }
 
@@ -1287,7 +1670,7 @@ class AdminController extends Controller
     {
         $caste = Caste::findOrFail($id);
         $caste->update(['is_active' => !$caste->is_active]);
-        Cache::forget('ref:castes:*');
+        Cache::forever('ref:castes:v', ((int) Cache::get('ref:castes:v', 1)) + 1);
         return response()->json(['message' => 'Caste status toggled', 'is_active' => $caste->fresh()->is_active]);
     }
 
@@ -1325,7 +1708,7 @@ class AdminController extends Controller
         ]);
         $maxId = City::max('id') ?? 0;
         $city = City::create(['id' => $maxId + 1, 'name' => $data['name'], 'state_id' => $data['state_id']]);
-        Cache::forget('ref:cities:*');
+        Cache::forever('ref:cities:v', ((int) Cache::get('ref:cities:v', 1)) + 1);
         return response()->json($city->load('state'), 201);
     }
 
@@ -1334,7 +1717,7 @@ class AdminController extends Controller
         $city = City::findOrFail($id);
         $data = $request->validate(['name' => 'required|string|max:255', 'state_id' => 'nullable|exists:states,id']);
         $city->update($data);
-        Cache::forget('ref:cities:*');
+        Cache::forever('ref:cities:v', ((int) Cache::get('ref:cities:v', 1)) + 1);
         return response()->json($city->load('state'));
     }
 
@@ -1342,7 +1725,7 @@ class AdminController extends Controller
     {
         $city = City::findOrFail($id);
         $city->update(['is_active' => !$city->is_active]);
-        Cache::forget('ref:cities:*');
+        Cache::forever('ref:cities:v', ((int) Cache::get('ref:cities:v', 1)) + 1);
         return response()->json(['message' => 'City status toggled', 'is_active' => $city->fresh()->is_active]);
     }
 
@@ -1387,7 +1770,7 @@ class AdminController extends Controller
     {
         $caste = Caste::findOrFail($id);
         $caste->delete();
-        Cache::forget('ref:castes:*');
+        Cache::forever('ref:castes:v', ((int) Cache::get('ref:castes:v', 1)) + 1);
         return response()->json(['message' => 'Caste deleted']);
     }
 
@@ -1403,7 +1786,7 @@ class AdminController extends Controller
     {
         $city = City::findOrFail($id);
         $city->delete();
-        Cache::forget('ref:cities:*');
+        Cache::forever('ref:cities:v', ((int) Cache::get('ref:cities:v', 1)) + 1);
         return response()->json(['message' => 'City deleted']);
     }
 

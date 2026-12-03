@@ -41,15 +41,16 @@ class InterestController extends Controller
 
         $settings = \App\Models\SiteSetting::pluck('value', 'key');
         $cost = (int) ($settings['credit_cost_interest'] ?? 1);
-        if ($user->credits < $cost) {
-            return response()->json([
-                'message' => 'Insufficient credits to send interest. Please top up your account.',
-                'credits' => $user->credits,
-                'is_premium' => $user->isPremium(),
-            ], 400);
+        if ((int) $user->credits !== -1) {
+            if ($user->credits < $cost) {
+                return response()->json([
+                    'message' => 'Insufficient interest credits. Please top up or request a plan to send interests.',
+                    'credits' => $user->credits,
+                    'is_premium' => $user->isPremium(),
+                ], 400);
+            }
+            $user->decrement('credits', $cost);
         }
-
-        $user->decrement('credits', $cost);
 
         $interest = Interest::create([
             'sender_id' => $user->id,
@@ -73,5 +74,20 @@ class InterestController extends Controller
 
         $interest->update(['status' => $request->status]);
         return response()->json(['message' => 'Interest ' . $request->status]);
+    }
+
+    public function withdraw(Request $request, Interest $interest)
+    {
+        if ($interest->sender_id !== $request->user()->id) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        if ($interest->status !== 'pending') {
+            return response()->json(['message' => 'Only pending interests can be withdrawn.'], 422);
+        }
+
+        $interest->delete();
+
+        return response()->json(['message' => 'Interest withdrawn']);
     }
 }

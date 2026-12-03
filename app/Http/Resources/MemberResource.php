@@ -40,7 +40,7 @@ class MemberResource extends JsonResource
         $revealContact = $isUnlocked || $isAdminOrStaff;
 
         return [
-            'id' => $profile?->display_id ?? 'UK00' . (10000 + $this->id),
+            'id' => $profile?->display_id ?? 'DM00' . (10000 + $this->id),
             'userId' => $this->id,
             'role' => $this->when($user && $user->id === $this->id, $this->role),
             'isSaved' => $isSaved,

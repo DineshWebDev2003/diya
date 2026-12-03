@@ -70,6 +70,21 @@ class MemberUserService
             $profile['age'] = abs(now()->diffInYears($data['dob']));
         }
 
+        if (!empty($data['maritalStatus']) && empty($data['marital_status'])) {
+            $data['marital_status'] = $data['maritalStatus'];
+        }
+
+        foreach ([
+            'bio', 'height', 'marital_status', 'blood_group', 'skin_colour',
+            'smoking_status', 'drinking_status', 'disability',
+            'education', 'profession', 'income', 'photo', 'profile_for',
+            'premium', 'verified', 'featured',
+        ] as $field) {
+            if (array_key_exists($field, $data) && $data[$field] !== null && $data[$field] !== '') {
+                $profile[$field] = $data[$field];
+            }
+        }
+
         return $profile;
     }
 
@@ -90,11 +105,54 @@ class MemberUserService
         ]);
 
         $profileData = array_merge([
-            'display_id' => 'UK00' . (10000 + $user->id),
+            'display_id' => 'DM00' . (10000 + $user->id),
             'country' => 'India',
         ], $this->validateProfileFields($data));
 
-        $user->profile()->create($profileData);
+        $profile = $user->profile()->create($profileData);
+
+        if (!empty($data['family']) && is_array($data['family'])) {
+            $familyData = [];
+            foreach (['father', 'mother', 'siblings'] as $f) {
+                if (array_key_exists($f, $data['family'])) $familyData[$f] = $data['family'][$f];
+            }
+            if (array_key_exists('familyType', $data['family'])) $familyData['family_type'] = $data['family']['familyType'];
+            if (array_key_exists('familyStatus', $data['family'])) $familyData['family_status'] = $data['family']['familyStatus'];
+            if (count($familyData) > 0) {
+                $profile->familyDetail()->create($familyData);
+            }
+        }
+
+        if (!empty($data['partnerPrefs']) && is_array($data['partnerPrefs'])) {
+            $prefData = [];
+            if (array_key_exists('ageRange', $data['partnerPrefs'])) $prefData['age_range'] = $data['partnerPrefs']['ageRange'];
+            if (array_key_exists('heightRange', $data['partnerPrefs'])) $prefData['height_range'] = $data['partnerPrefs']['heightRange'];
+            foreach (['religion', 'community', 'education', 'profession', 'location'] as $f) {
+                if (array_key_exists($f, $data['partnerPrefs'])) $prefData[$f] = $data['partnerPrefs'][$f];
+            }
+            if (count($prefData) > 0) {
+                $profile->partnerPreference()->create($prefData);
+            }
+        }
+
+        if (!empty($data['plan_id'])) {
+            $plan = \App\Models\Plan::find($data['plan_id']);
+            if ($plan) {
+                $profile->update(['premium' => true]);
+                $user->update([
+                    'credits' => $plan->credits ?? 0,
+                    'contact_quota' => $plan->contact_quota ?? 0,
+                    'message_quota' => $plan->message_quota ?? 0,
+                ]);
+                \App\Models\Subscription::create([
+                    'user_id' => $user->id,
+                    'plan_id' => $plan->id,
+                    'starts_at' => now(),
+                    'ends_at' => $plan->computeEndsAt(),
+                    'status' => 'active',
+                ]);
+            }
+        }
 
         return $user->fresh(['profile']);
     }

@@ -37,7 +37,7 @@ class FaqSeeder extends Seeder
             ],
             [
                 'question' => 'Do you offer refunds?',
-                'answer' => 'Refunds are available within 7 days of purchase if no premium features have been used.',
+                'answer' => 'No. All membership plans, credits, and upgrades are strictly non-refundable once activated (No Refund Policy).',
                 'sort_order' => 6
             ]
         ];

@@ -162,11 +162,20 @@ class StaffController extends Controller
 
     public function leads(Request $request)
     {
-        $query = Lead::with(['assignedStaff', 'creator'])
+        $query = Lead::with(['assignedStaff:id,name', 'creator:id,name', 'notes' => fn ($q) => $q->with('author:id,name')->latest()])
             ->where(function ($q) use ($request) {
                 $q->where('assigned_to', $request->user()->id)
                   ->orWhere('created_by', $request->user()->id);
             });
+
+        if ($request->filled('search')) {
+            $s = trim((string) $request->search);
+            $query->where(function ($q) use ($s) {
+                $q->where('display_id', 'like', "%{$s}%")
+                  ->orWhere('name', 'like', "%{$s}%")
+                  ->orWhere('phone', 'like', "%{$s}%");
+            });
+        }
 
         if ($request->filled('date_filter')) {
             if ($request->date_filter === 'today') {
@@ -188,7 +197,7 @@ class StaffController extends Controller
             'status' => 'nullable|in:New,Contacted,Qualified,Converted',
         ]);
         
-        $data['display_id'] = 'L' . strtoupper(uniqid());
+        $data['display_id'] = 'LD' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8));
         $data['created_by'] = $request->user()->id;
         $data['assigned_to'] = $request->user()->id; // auto-assign to staff who created it
         if (!isset($data['status'])) $data['status'] = 'New';
@@ -208,13 +217,13 @@ class StaffController extends Controller
 
     public function updateLead(Lead $lead, Request $request)
     {
-        if ($lead->assigned_to !== $request->user()->id) {
+        if ($lead->assigned_to !== $request->user()->id && $lead->created_by !== $request->user()->id) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
-        $request->validate(['status' => 'required|in:New,Contacted,Qualified,Converted,Lost']);
+        $request->validate(['status' => 'required|in:New,Contacted,Qualified,Follow Up,Converted,Rejected,Lost']);
         $lead->update(['status' => $request->status]);
-        return response()->json(['message' => 'Lead updated', 'lead' => $lead]);
+        return response()->json(['message' => 'Lead updated', 'lead' => $lead->load('notes.author:id,name')]);
     }
 
     public function leadNotes(Lead $lead, Request $request)
@@ -260,7 +269,7 @@ class StaffController extends Controller
 
     public function storeLeadNote(Lead $lead, Request $request)
     {
-        if ($lead->assigned_to !== $request->user()->id) {
+        if ($lead->assigned_to !== $request->user()->id && $lead->created_by !== $request->user()->id) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
@@ -294,21 +303,47 @@ class StaffController extends Controller
             'password' => 'required|string|min:8',
             'dob' => 'nullable|date',
             'religion_id' => 'nullable|integer|exists:religions,id',
-            'religion' => 'required_without:religion_id|string|max:100',
+            'religion' => 'nullable|string|max:100',
             'caste_id' => 'nullable|integer|exists:castes,id',
-            'community' => 'required_without:caste_id|string|max:100',
+            'community' => 'nullable|string|max:100',
             'state_id' => 'nullable|integer|exists:states,id',
-            'state' => 'required_without:state_id|string|max:100',
+            'state' => 'nullable|string|max:100',
             'city_id' => 'nullable|integer|exists:cities,id',
-            'city' => 'required_without:city_id|string|max:100',
+            'city' => 'nullable|string|max:100',
             'mother_tongue' => 'nullable|string|max:50',
+            'profile_for' => 'nullable|string|max:50',
             'rasi' => 'nullable|string|max:50',
             'nakshatram' => 'nullable|string|max:50',
+            'bio' => 'nullable|string|max:1000',
+            'height' => 'nullable|string|max:50',
+            'marital_status' => 'nullable|string|max:50',
+            'blood_group' => 'nullable|string|max:20',
+            'skin_colour' => 'nullable|string|max:50',
+            'smoking_status' => 'nullable|in:yes,no',
+            'drinking_status' => 'nullable|in:yes,no',
+            'disability' => 'nullable|in:yes,no',
+            'education' => 'nullable|string|max:255',
+            'profession' => 'nullable|string|max:255',
+            'income' => 'nullable|string|max:100',
+            'photo' => 'nullable|string|max:2048',
+            'premium' => 'nullable|boolean',
+            'plan_id' => 'nullable|integer|exists:plans,id',
+            'family' => 'nullable|array',
+            'partnerPrefs' => 'nullable|array',
         ]);
+
+        $data['religion'] = $data['religion'] ?? 'Other';
+        $data['community'] = $data['community'] ?? 'General';
+        $data['state'] = $data['state'] ?? 'Tamil Nadu';
+        $data['city'] = $data['city'] ?? 'Chennai';
 
         $user = $this->memberUserService->create($data);
 
-        return response()->json(['message' => 'User created', 'user_id' => $user->id], 201);
+        return response()->json([
+            'message' => 'User created',
+            'user_id' => $user->id,
+            'user' => new \App\Http\Resources\MemberResource($user),
+        ], 201);
     }
 
     public function monthlyReport(Request $request)

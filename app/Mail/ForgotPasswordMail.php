@@ -18,7 +18,7 @@ class ForgotPasswordMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Password Reset OTP — Ungalkalyanam',
+            subject: 'Password Reset OTP — Diya Matrimony',
         );
     }
 
