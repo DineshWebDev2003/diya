@@ -20,7 +20,7 @@ return [
         '#^http://10\.\d+\.\d+\.\d+(:\d+)?$#',
     ],
 
-    'allowed_headers' => ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
+    'allowed_headers' => ['Content-Type', 'Authorization', 'X-Requested-With', 'X-HTTP-Method-Override', 'Accept', 'Origin'],
 
     'exposed_headers' => [],
 

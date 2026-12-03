@@ -174,6 +174,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/users', [AdminController::class, 'users']);
             Route::put('/users/{id}', [AdminController::class, 'updateUser']);
             Route::delete('/users/{id}', [AdminController::class, 'deleteUser']);
+            Route::post('/users/{id}/delete', [AdminController::class, 'deleteUser']);
             Route::post('/users/bulk-delete', [AdminController::class, 'bulkDeleteUsers']);
             Route::post('/users/bulk-premium', [AdminController::class, 'bulkPremiumUsers']);
             Route::post('/users/bulk-verify', [AdminController::class, 'bulkVerifyUsers']);

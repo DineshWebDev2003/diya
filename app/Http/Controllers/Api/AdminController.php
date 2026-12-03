@@ -99,7 +99,7 @@ class AdminController extends Controller
 
     public function users(Request $request)
     {
-        $query = User::where('role', 'member')->with('profile.gallery', 'activeSubscription.plan');
+        $query = User::where('role', 'member')->with('profile.gallery', 'profile.familyDetail', 'profile.partnerPreference', 'activeSubscription.plan');
 
         if ($request->filled('search')) {
             $search = $request->search;
@@ -191,9 +191,33 @@ class AdminController extends Controller
         return MemberResource::collection($query->latest()->paginate(20))->additional($additional);
     }
 
+    private function resolveUserByIdOrDisplay(string|int $id, bool $memberOnly = false): User
+    {
+        $raw = (string) $id;
+        $query = User::query();
+        if ($memberOnly) {
+            $query->where('role', 'member');
+        }
+
+        $query->where(function ($q) use ($raw) {
+            if (is_numeric($raw)) {
+                $q->where('id', (int) $raw);
+            }
+            $q->orWhereHas('profile', fn ($p) => $p->where('display_id', $raw));
+            if (preg_match('/^(?:DM|UK)00(\d{4,})$/', $raw, $m)) {
+                $userIdFromDisplay = (int) $m[1] - 10000;
+                if ($userIdFromDisplay > 0) {
+                    $q->orWhere('id', $userIdFromDisplay);
+                }
+            }
+        });
+
+        return $query->firstOrFail();
+    }
+
     public function updateUser(Request $request, $id)
     {
-        $user = User::findOrFail($id);
+        $user = $this->resolveUserByIdOrDisplay($id);
         $actor = $request->user();
         $isAdmin = $actor->role === 'admin' || $actor->hasRole('admin') || $actor->hasRole('super-admin');
 
@@ -201,7 +225,10 @@ class AdminController extends Controller
             return response()->json(['message' => 'Only administrators can modify admin accounts.'], 403);
         }
 
-        $profile = $user->profile;
+        $profile = $user->profile()->firstOrCreate(
+            [],
+            ['display_id' => 'DM-' . str_pad((string) $user->id, 5, '0', STR_PAD_LEFT)]
+        );
 
         $data = $request->validate([
             'name' => 'sometimes|required|string|max:255',
@@ -216,6 +243,8 @@ class AdminController extends Controller
             'drinking_status' => 'sometimes|nullable|in:yes,no',
             'disability' => 'sometimes|nullable|in:yes,no',
             'height' => 'sometimes|nullable|string',
+            'blood_group' => 'sometimes|nullable|string|max:20',
+            'skin_colour' => 'sometimes|nullable|string|max:50',
             'religion' => 'sometimes|nullable|string',
             'community' => 'sometimes|nullable|string',
             'mother_tongue' => 'sometimes|nullable|string',
@@ -283,7 +312,7 @@ class AdminController extends Controller
             'motherTongue' => 'mother_tongue',
             'maritalStatus' => 'marital_status',
         ];
-        foreach (['bio', 'height', 'religion', 'community', 'city', 'state', 'profession', 'education', 'income', 'premium', 'verified', 'featured', 'photo', 'smoking_status', 'drinking_status', 'disability', 'profile_for'] as $field) {
+        foreach (['bio', 'height', 'blood_group', 'skin_colour', 'religion', 'community', 'city', 'state', 'profession', 'education', 'income', 'premium', 'verified', 'featured', 'photo', 'smoking_status', 'drinking_status', 'disability', 'profile_for'] as $field) {
             if (array_key_exists($field, $data)) {
                 $profileData[$field] = $data[$field];
             }
@@ -396,8 +425,11 @@ class AdminController extends Controller
 
     public function deleteUser($id)
     {
-        $user = User::where('role', 'member')->findOrFail($id);
-        $user->delete();
+        $user = $this->resolveUserByIdOrDisplay($id, true);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($user) {
+            $user->tokens()->delete();
+            $user->delete();
+        });
         return response()->json(['message' => 'User deleted successfully']);
     }
 
@@ -644,7 +676,7 @@ class AdminController extends Controller
 
     public function changePassword(Request $request, $id)
     {
-        $user = User::where('role', 'member')->findOrFail($id);
+        $user = $this->resolveUserByIdOrDisplay($id, true);
 
         $data = $request->validate([
             'password' => 'required|string|min:8',
@@ -1863,7 +1895,10 @@ class AdminController extends Controller
                     'profile_for' => $userData['profile_for'] ?? null,
                 ]);
 
-                $profile = $user->profile;
+                $profile = $user->profile()->firstOrCreate(
+            [],
+            ['display_id' => 'DM-' . str_pad((string) $user->id, 5, '0', STR_PAD_LEFT)]
+        );
                 if (!empty($userData['profile_pic']) && $profile) {
                     $profile->update(['photo' => $userData['profile_pic']]);
                 }
@@ -1962,7 +1997,7 @@ class AdminController extends Controller
             'message_quota' => 'nullable|integer|min:0|max:99999',
         ]);
 
-        $user = User::findOrFail($id);
+        $user = $this->resolveUserByIdOrDisplay($id);
 
         $user->increment('credits', $request->credits);
         if ($request->has('contact_quota')) {
